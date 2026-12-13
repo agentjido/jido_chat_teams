@@ -4,7 +4,15 @@ defmodule Jido.Chat.Teams.Operations do
   alias Jido.Chat.Teams.{Adapter, ConversationRef}
 
   def invoke(operation, %Client{adapter: Adapter} = client, request, opts) do
-    call(operation, client, request.data, Keyword.merge(Client.options(client), opts))
+    credentials = for {key, value} <- client.credentials, is_atom(key), do: {key, value}
+
+    transport_opts =
+      client.config
+      |> Keyword.merge(credentials)
+      |> Keyword.put(:transport, client.transport)
+      |> Keyword.merge(opts)
+
+    call(operation, client, request.data, transport_opts)
   end
 
   def invoke(_, _, _, _), do: {:error, {:not_attempted, :unsupported}}
