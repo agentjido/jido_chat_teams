@@ -5,7 +5,12 @@ defmodule Jido.Chat.Teams.AdapterTest do
 
   defmodule FakeTransport do
     @behaviour Jido.Chat.Teams.Transport
-    def send_activity(_, _, _), do: {:ok, %{"id" => "a1"}}
+
+    def send_activity(_, _, opts) do
+      if pid = opts[:test_pid], do: send(pid, {:transport_opts, opts})
+      {:ok, %{"id" => "a1"}}
+    end
+
     def reply_to_activity(_, _, _, _), do: {:ok, %{"id" => "a2"}}
     def update_activity(_, id, _, _), do: {:ok, %{"id" => id}}
     def delete_activity(_, _, _), do: {:ok, true}
@@ -34,6 +39,29 @@ defmodule Jido.Chat.Teams.AdapterTest do
     assert edited.data["result"]["id"] == "a1"
     assert {:ok, deleted} = Jido.Chat.delete_message(client, room, "a1")
     assert deleted.data["result"] == %{"acknowledged" => true}
+  end
+
+  test "keeps credentials private and gives request options priority", %{room: room} do
+    client =
+      Jido.Chat.Client.new!(Adapter,
+        id: "teams-options",
+        transport: FakeTransport,
+        config: [test_pid: self(), app_id: "default", scope: "default"],
+        credentials: %{
+          "ignored" => "unused",
+          app_id: "fixture-app",
+          app_password: "fixture-password"
+        }
+      )
+
+    assert {:ok, sent} = Jido.Chat.send_text(client, room, "hello", options: [scope: "request"])
+    assert_received {:transport_opts, opts}
+    assert Keyword.keyword?(opts)
+    assert opts[:app_id] == "fixture-app"
+    assert opts[:app_password] == "fixture-password"
+    assert opts[:scope] == "request"
+    assert opts[:transport] == FakeTransport
+    refute inspect(sent.data) =~ "fixture-password"
   end
 
   test "normalizes Bot Connector activities into routable messages", %{client: client} do
