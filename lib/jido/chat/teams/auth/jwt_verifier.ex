@@ -4,6 +4,11 @@ defmodule Jido.Chat.Teams.Auth.JwtVerifier do
 
   Verification covers the RSA signature, algorithm, issuer, audience, token
   lifetime, and the exact Activity `serviceUrl` claim.
+
+  Signing keys come from `:jwks` or from the Bot Framework key endpoint, cached
+  for `:openid_cache_seconds`. When Microsoft rotates its keys, a token can name
+  a `kid` that the cache lacks. The verifier then refetches the keys, at most
+  once per `:openid_refetch_seconds` (300 by default) for each key URL.
   """
 
   alias Jido.Chat.Teams.Auth
@@ -13,6 +18,7 @@ defmodule Jido.Chat.Teams.Auth.JwtVerifier do
   @default_keys_url "https://login.botframework.com/v1/.well-known/keys"
   @keys_table :jido_chat_teams_openid_keys_cache
   @default_cache_seconds 21_600
+  @default_refetch_seconds 300
   @default_clock_skew_seconds 300
 
   @doc "Verifies an inbound webhook request."
@@ -30,7 +36,7 @@ defmodule Jido.Chat.Teams.Auth.JwtVerifier do
     with {:ok, token} <- bearer_token(request),
          {:ok, app_id} <- Auth.credential(opts, :app_id),
          {:ok, keys} <- signing_keys(opts),
-         {:ok, claims} <- verify_signature(token, keys),
+         {:ok, claims} <- verify_with_keys(token, keys, opts),
          :ok <- validate_claims(claims, request.payload, app_id, opts) do
       {:ok, claims}
     end
@@ -74,21 +80,67 @@ defmodule Jido.Chat.Teams.Auth.JwtVerifier do
 
   defp cached_signing_keys(opts) do
     ensure_table()
-    url = Keyword.get(opts, :openid_keys_url, @default_keys_url)
+    url = keys_url(opts)
     now = System.system_time(:second)
 
     case :ets.lookup(@keys_table, url) do
-      [{^url, keys, expires_at}] when expires_at > now ->
-        {:ok, keys}
-
-      _other ->
-        with {:ok, keys} <- fetch_signing_keys(url, opts) do
-          cache_seconds = Keyword.get(opts, :openid_cache_seconds, @default_cache_seconds)
-          true = :ets.insert(@keys_table, {url, keys, now + cache_seconds})
-          {:ok, keys}
-        end
+      [{^url, keys, expires_at}] when expires_at > now -> {:ok, keys}
+      _other -> refresh_signing_keys(url, opts, now)
     end
   end
+
+  defp refresh_signing_keys(url, opts, now) do
+    :ets.insert(@keys_table, {{:refetched_at, url}, now})
+
+    with {:ok, keys} <- fetch_signing_keys(url, opts) do
+      cache_seconds = Keyword.get(opts, :openid_cache_seconds, @default_cache_seconds)
+      true = :ets.insert(@keys_table, {url, keys, now + cache_seconds})
+      {:ok, keys}
+    end
+  end
+
+  # Cached keys may predate a Microsoft key rotation. Refetch once, rate
+  # limited per URL, when the token names a key ID the cached set lacks.
+  defp verify_with_keys(token, keys, opts) do
+    with {:error, :invalid_signature} = error <- verify_signature(token, keys) do
+      if refetch?(token, keys, opts) do
+        case refresh_signing_keys(keys_url(opts), opts, System.system_time(:second)) do
+          {:ok, fresh_keys} -> verify_signature(token, fresh_keys)
+          {:error, _reason} -> error
+        end
+      else
+        error
+      end
+    end
+  end
+
+  defp refetch?(token, keys, opts) do
+    url = keys_url(opts)
+    now = System.system_time(:second)
+    interval = Keyword.get(opts, :openid_refetch_seconds, @default_refetch_seconds)
+
+    last =
+      case :ets.lookup(@keys_table, {:refetched_at, url}) do
+        [{_key, at}] -> at
+        [] -> nil
+      end
+
+    is_nil(Keyword.get(opts, :jwks)) and unknown_kid?(token, keys) and
+      (is_nil(last) or now - last >= interval)
+  end
+
+  defp unknown_kid?(token, keys) do
+    with protected when is_binary(protected) <- JOSE.JWS.peek_protected(token),
+         {:ok, %{"kid" => kid}} when is_binary(kid) <- Jason.decode(protected) do
+      not Enum.any?(keys, &(is_map(&1) and &1["kid"] == kid))
+    else
+      _other -> false
+    end
+  rescue
+    _exception -> false
+  end
+
+  defp keys_url(opts), do: Keyword.get(opts, :openid_keys_url, @default_keys_url)
 
   defp fetch_signing_keys(url, opts) do
     req = Keyword.get(opts, :req, Req)
