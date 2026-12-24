@@ -11,49 +11,80 @@ Use the immutable PR source commits for review and tests. The new Hex releases
 are not yet published. Production requires Chat 2.0 and compatible upstream
 Signal releases. The dependency helpers keep source pins in development and test.
 
-## Typed operations
+## Create a client
 
-The application supplies private binding options and a provider room ID:
-
-```elixir
-{:ok, binding} = Jido.Chat.bind(Jido.Chat.Teams.Adapter, private_binding_options)
-request = Jido.Chat.Signal.SendMessage.new!(%{
-  "request_id" => "request-1",
-  "room_id" => provider_room_id,
-  "text" => "Hello"
-})
-{:ok, result} = Jido.Chat.execute(binding, request)
-```
-
-The result is an OperationCompleted or OperationFailed signal. Repeating an
-admitted request uses its saved result. Private tokens, clients and resources
-stay outside signal data. Unsupported operations return a defined typed result.
-
-## Inbound delivery
-
-Normalize one complete verified provider input unit with the configured binding:
+A client holds the Bot Framework app credentials. Building it performs no I/O.
 
 ```elixir
-{:ok, delivery} = Jido.Chat.normalize_event(binding, verified_provider_input)
-{:ok, observations} = MyApp.Messaging.accept_delivery(delivery)
+client =
+  Jido.Chat.Client.new!(Jido.Chat.Teams.Adapter,
+    id: "teams",
+    credentials: %{app_id: app_id, app_password: app_password}
+  )
 ```
 
-The Messaging instance owns runtime acceptance. Deliveries retain ordered facts
-and explicit item failures. Membership evidence does not create grants or start
-message handlers. A rejected listener sink follows the provider checkpoint rule.
-Configure protocol version 1 before starting provider listeners.
+Credentials can also use the `microsoft_app_id` and `microsoft_app_password`
+names, or come from the `:jido_chat_teams` application environment. Transport
+options such as `:allowed_service_hosts`, `:token_url` and `:scope` go in
+`config:`.
+
+## Receive activities
+
+Verify the Bot Connector JWT before you trust an activity or its `serviceUrl`.
+Pass the request headers and the decoded activity:
+
+```elixir
+:ok =
+  Jido.Chat.Teams.Auth.JwtVerifier.verify(
+    %{headers: %{"authorization" => authorization}, payload: activity},
+    app_id: app_id
+  )
+
+{:ok, delivery} = Jido.Chat.normalize(client, activity)
+[%Jido.Signal{type: "jido.chat.message.received", data: message}] = delivery.signals
+```
+
+A `message` activity becomes `MessageReceived` and a `messageUpdate` activity
+becomes `MessageUpdated`. Any other activity type gives a `NormalizationFailed`
+signal with code `"unsupported_item"`, and an unreadable activity gives
+`"invalid_item"`. A list of activities normalizes into one delivery that keeps
+the order and each item's failure.
+
+## Send messages
+
+The `room_id` of a normalized message is an encoded
+`Jido.Chat.Teams.ConversationRef`. It holds the conversation ID and the verified
+service URL that Bot Connector needs, and no secrets. Use it to reply:
+
+```elixir
+{:ok, sent} = Jido.Chat.send_text(client, message["room_id"], "Hello")
+sent.data["result"]["id"]
+```
+
+To start from a stored conversation, build the room ID with
+`Jido.Chat.Teams.ConversationRef.encode/1`. A bare conversation ID fails
+because it has no service URL.
+
+`send_text/4` accepts `reply_to_id:` to reply to an activity. Errors return
+`{:error, %Jido.Chat.Error{code: code}}`, for example `:unsupported`.
 
 ## Operation support
 
-Native: `send_message`, `post_message`, `edit_message`, `delete_message`, `start_typing`, `load_options`.
+Native: `send_message`, `edit_message`, `delete_message`, `start_typing` and
+`fetch_metadata`. `fetch_metadata` returns the conversation ID and its kind
+(`direct`, `group`, `channel` or `unknown`).
 
-Fallback: `fetch_metadata`, `fetch_thread`, `fetch_subject`, `stream`.
-
-All other operations are explicitly unsupported. See the frozen [adapter matrix](https://github.com/agentjido/jido_chat/blob/codex/public-signal-v3/docs/migration/adapter-matrix.json).
+`Jido.Chat.capabilities/1` reports every other operation as unsupported, and
+calling one returns an `:unsupported` error.
 
 ## Provider setup
 
-Teams uses the Activity Protocol for messages. Verify the Bot Connector JWT before using serviceUrl. Microsoft Graph remains optional. Conversation references and access tokens remain private. Adaptive Cards and options use the declared typed operations.
+Teams uses the Activity Protocol for messages. Outbound calls go only to HTTPS
+service URLs on the Bot Connector hosts, unless `:allowed_service_hosts` says
+otherwise. Microsoft Graph remains optional and is not used to send. Access
+tokens stay inside the client and transport. Do not commit captured
+conversation references. `Jido.Chat.Teams.CardRenderer` and
+`Jido.Chat.Teams.ModalRenderer` render cards and modals as Adaptive Cards.
 
 ## Checks and migration
 

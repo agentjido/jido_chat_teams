@@ -3,7 +3,8 @@ defmodule Jido.Chat.Teams.Auth.JwtVerifier do
   Verifies signed inbound Microsoft Bot Connector requests.
 
   Verification covers the RSA signature, algorithm, issuer, audience, token
-  lifetime, and the exact Activity `serviceUrl` claim.
+  lifetime, and the `serviceUrl` claim, which must equal the Activity
+  `serviceUrl` apart from a trailing slash.
   """
 
   alias Jido.Chat.Teams.Auth
