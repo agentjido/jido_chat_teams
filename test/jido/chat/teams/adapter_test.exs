@@ -2,7 +2,7 @@ defmodule Jido.Chat.Teams.AdapterTest do
   use Jido.Chat.AdapterTestKit, adapter: Jido.Chat.Teams.Adapter
 
   alias Jido.Chat.Client
-  alias Jido.Chat.Signal.{MessageUpdated, NormalizationFailed}
+  alias Jido.Chat.Signal.{MessageReceived, MessageUpdated, NormalizationFailed}
   alias Jido.Chat.Teams
   alias Jido.Chat.Teams.{Adapter, ConversationRef}
 
@@ -17,11 +17,18 @@ defmodule Jido.Chat.Teams.AdapterTest do
 
     def reply_to_activity(_, id, _, opts) do
       if pid = opts[:test_pid], do: send(pid, {:reply_to, id})
-      {:ok, %{}}
+      opts[:reply_result] || {:ok, %{"id" => "reply-1"}}
     end
 
-    def update_activity(_, id, _, _), do: {:ok, %{"id" => id}}
-    def delete_activity(_, _, _), do: {:ok, true}
+    def update_activity(reference, id, activity, opts) do
+      if pid = opts[:test_pid], do: send(pid, {:updated, reference.conversation_id, id, activity})
+      {:ok, %{"id" => id}}
+    end
+
+    def delete_activity(reference, id, opts) do
+      if pid = opts[:test_pid], do: send(pid, {:deleted, reference.conversation_id, id})
+      {:ok, true}
+    end
   end
 
   setup do
@@ -40,13 +47,23 @@ defmodule Jido.Chat.Teams.AdapterTest do
     }
   end
 
-  test "runs activity operations through public Chat Actions", %{client: client, room: room} do
+  test "runs activity operations through public Chat Actions", %{room: room} do
+    client =
+      Client.new!(Adapter, id: "teams-ops", transport: FakeTransport, config: [test_pid: self()])
+
     assert {:ok, sent} = Jido.Chat.send_text(client, room, "hello")
     assert sent.data["result"]["id"] == "a1"
+    assert_received {:sent, %{"type" => "message", "text" => "hello", "textFormat" => "plain"}}
+
     assert {:ok, edited} = Jido.Chat.edit_message(client, room, "a1", "edited")
     assert edited.data["result"]["id"] == "a1"
+
+    assert_received {:updated, "conversation-1", "a1",
+                     %{"type" => "message", "text" => "edited", "textFormat" => "plain"}}
+
     assert {:ok, deleted} = Jido.Chat.delete_message(client, room, "a1")
     assert deleted.data["result"] == %{"acknowledged" => true}
+    assert_received {:deleted, "conversation-1", "a1"}
   end
 
   test "keeps credentials private and gives request options priority", %{room: room} do
@@ -96,8 +113,20 @@ defmodule Jido.Chat.Teams.AdapterTest do
 
     assert {:ok, reply} = Jido.Chat.send_text(client, room, "hi", reply_to_id: "parent-1")
     assert_received {:reply_to, "parent-1"}
-    assert reply.data["result"]["id"] == "parent-1"
+    assert reply.data["result"]["id"] == "reply-1"
     assert reply.data["result"]["status"] == "sent"
+  end
+
+  test "does not report the parent ID when a reply response has no ID", %{room: room} do
+    client =
+      Client.new!(Adapter,
+        id: "teams-reply-no-id",
+        transport: FakeTransport,
+        config: [reply_result: {:ok, %{}}]
+      )
+
+    assert {:error, %{code: :invalid_provider_result}} =
+             Jido.Chat.send_text(client, room, "hi", reply_to_id: "parent-1")
   end
 
   test "fetches conversation metadata that matches the conversation result schema" do
@@ -214,8 +243,19 @@ defmodule Jido.Chat.Teams.AdapterTest do
     assert Enum.all?(delivery.signals, &(&1.type == NormalizationFailed.type()))
   end
 
-  test "rejects input that is not an activity or that cannot be read", %{client: client} do
+  test "rejects input that is not an activity", %{client: client} do
     assert {:error, _} = Jido.Chat.normalize(client, "not an activity")
+  end
+
+  test "keeps valid activities when another activity in the delivery cannot be read",
+       %{client: client} do
+    valid = %{
+      "type" => "message",
+      "id" => "a2",
+      "serviceUrl" => "https://smba.trafficmanager.net/amer",
+      "conversation" => %{"id" => "c1"},
+      "from" => %{"id" => "u1"}
+    }
 
     malformed = %{
       "type" => "message",
@@ -226,7 +266,28 @@ defmodule Jido.Chat.Teams.AdapterTest do
       "channelData" => %{"tenant" => "not-a-map"}
     }
 
-    assert {:error, _} = Jido.Chat.normalize(client, malformed)
+    numeric_text = Map.merge(valid, %{"id" => "a3", "text" => 42})
+
+    assert {:ok, delivery} = Jido.Chat.normalize(client, [malformed, valid, numeric_text])
+
+    assert Enum.map(delivery.signals, &{&1.type, &1.data["item_index"], &1.data["code"]}) == [
+             {NormalizationFailed.type(), 0, "invalid_item"},
+             {MessageReceived.type(), nil, nil},
+             {NormalizationFailed.type(), 2, "invalid_item"}
+           ]
+  end
+
+  test "marks an activity with a non-text conversation ID as an invalid item", %{client: client} do
+    activity = %{
+      "type" => "message",
+      "id" => "a1",
+      "serviceUrl" => "https://smba.trafficmanager.net/amer",
+      "conversation" => %{"id" => %{"nested" => true}},
+      "from" => %{"id" => "u1"}
+    }
+
+    assert {:ok, %{signals: [failed]}} = Jido.Chat.normalize(client, activity)
+    assert failed.data["code"] == "invalid_item"
   end
 
   test "normalizes Bot Connector activities into routable messages", %{client: client} do

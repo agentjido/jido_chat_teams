@@ -33,6 +33,7 @@ defmodule Jido.Chat.Teams.PublicAPITest do
   end
 
   public_api Jido.Chat.Teams.Auth.TokenCache do
+    @spec explicit?(keyword()) :: boolean()
     @spec fetch(keyword()) :: {:error, term()} | {:ok, String.t()}
     @spec invalidate(keyword()) :: :ok
   end
@@ -48,6 +49,7 @@ defmodule Jido.Chat.Teams.PublicAPITest do
     @spec cast(String.t() | map() | t(), keyword()) :: {:error, term()} | {:ok, t()}
     @spec decode(String.t()) :: {:error, term()} | {:ok, t()}
     @spec encode(keyword() | map() | t()) :: String.t()
+    @spec kind(t()) :: String.t()
     @spec new(keyword() | map()) :: t()
     @spec to_map(t()) :: map()
     @struct bot_id: :optional,

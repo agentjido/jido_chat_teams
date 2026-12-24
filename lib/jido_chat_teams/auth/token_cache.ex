@@ -11,12 +11,15 @@ defmodule Jido.Chat.Teams.Auth.TokenCache do
   @doc "Returns an explicit token or a cached client-credentials token."
   @spec fetch(keyword()) :: {:ok, String.t()} | {:error, term()}
   def fetch(opts) when is_list(opts) do
-    case Keyword.get(opts, :access_token) do
-      token when is_binary(token) and token != "" ->
-        {:ok, token}
+    if explicit?(opts), do: {:ok, Keyword.fetch!(opts, :access_token)}, else: fetch_cached(opts)
+  end
 
-      _other ->
-        fetch_cached(opts)
+  @doc "Returns true when the options carry a caller-supplied access token."
+  @spec explicit?(keyword()) :: boolean()
+  def explicit?(opts) when is_list(opts) do
+    case Keyword.get(opts, :access_token) do
+      token when is_binary(token) and token != "" -> true
+      _other -> false
     end
   end
 
@@ -54,25 +57,17 @@ defmodule Jido.Chat.Teams.Auth.TokenCache do
     end
   end
 
+  # Uses the same credential lookup as the token request, so the key always
+  # names the app whose token it holds.
   defp cache_key(opts) do
-    app_id = credential_value(opts, [:app_id, :microsoft_app_id, :client_id])
-    token_url = Keyword.get(opts, :token_url, :default)
-    scope = Keyword.get(opts, :scope, :default)
-    {app_id, token_url, scope}
-  end
+    app_id =
+      case Auth.credential(opts, :app_id) do
+        {:ok, app_id} -> app_id
+        {:error, _reason} -> nil
+      end
 
-  defp credential_value(opts, keys) do
-    Enum.find_value(keys, &Keyword.get(opts, &1)) ||
-      nested_value(Keyword.get(opts, :credentials), keys)
+    {app_id, Keyword.get(opts, :token_url, :default), Keyword.get(opts, :scope, :default)}
   end
-
-  defp nested_value(credentials, keys) when is_map(credentials) do
-    Enum.find_value(keys, fn key ->
-      Map.get(credentials, key) || Map.get(credentials, Atom.to_string(key))
-    end)
-  end
-
-  defp nested_value(_credentials, _keys), do: nil
 
   defp ensure_table do
     case :ets.whereis(@table) do

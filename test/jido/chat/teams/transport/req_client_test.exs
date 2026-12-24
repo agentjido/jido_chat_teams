@@ -151,6 +151,23 @@ defmodule Jido.Chat.Teams.Transport.ReqClientTest do
     assert tokens == ["Bearer stale", "Bearer fresh"]
   end
 
+  test "treats an empty access token as absent and refreshes after a 401" do
+    responses([
+      ok(200, %{"access_token" => "stale"}),
+      ok(401, "expired"),
+      ok(200, %{"access_token" => "fresh"}),
+      ok(200, %{"id" => "sent"})
+    ])
+
+    assert {:ok, %{"id" => "sent"}} =
+             ReqClient.send_activity(reference(), %{},
+               req: FakeReq,
+               access_token: "",
+               app_id: "app-1",
+               app_password: "secret"
+             )
+  end
+
   test "does not refresh an explicit token after a 401" do
     responses([ok(401, %{"error" => "denied"})])
 

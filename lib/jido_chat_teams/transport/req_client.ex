@@ -79,7 +79,7 @@ defmodule Jido.Chat.Teams.Transport.ReqClient do
       ]
       |> maybe_put_json(body)
 
-    case {req.request(request_opts), retry_auth? and is_nil(Keyword.get(opts, :access_token))} do
+    case {req.request(request_opts), retry_auth? and not TokenCache.explicit?(opts)} do
       {{:ok, %Req.Response{status: 401}}, true} ->
         TokenCache.invalidate(opts)
 

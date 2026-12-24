@@ -47,6 +47,13 @@ defmodule Jido.Chat.Teams.ConversationRefTest do
     end
 
     assert {:error, :invalid_conversation_reference} = ConversationRef.decode("other:v1:x")
+
+    nested_id = ~s({"conversation_id":{},"service_url":"https://x"})
+
+    assert {:error, :invalid_conversation_reference} =
+             ConversationRef.decode(
+               "teamsref:v1:" <> Base.url_encode64(nested_id, padding: false)
+             )
   end
 
   test "builds from keywords and requires the conversation ID and service URL" do
@@ -77,6 +84,13 @@ defmodule Jido.Chat.Teams.ConversationRefTest do
 
     assert {:error, :invalid_conversation_reference} = ConversationRef.cast(42)
 
+    assert {:error, :invalid_conversation_reference} =
+             ConversationRef.cast(%{
+               conversation_id: "c1",
+               service_url: "https://s.test",
+               bot_id: %{}
+             })
+
     assert {:ok, %ConversationRef{tenant_id: "t1", scope: :channel}} =
              ConversationRef.cast("c1",
                conversation_ref: %{"service_url" => "https://s.test", "tenant_id" => "t1"},
@@ -94,5 +108,16 @@ defmodule Jido.Chat.Teams.ConversationRefTest do
              "conversation_id" => "c1",
              "service_url" => "https://s.test"
            }
+  end
+
+  test "maps each scope to its Jido Chat conversation kind" do
+    kinds =
+      for scope <- [:personal, :group_chat, :channel, nil] do
+        ConversationRef.kind(
+          ConversationRef.new(conversation_id: "c", service_url: "https://s", scope: scope)
+        )
+      end
+
+    assert kinds == ["direct", "group", "channel", "unknown"]
   end
 end

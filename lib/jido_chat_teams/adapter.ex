@@ -27,8 +27,11 @@ defmodule Jido.Chat.Teams.Adapter do
   @impl true
   def invoke(client, request, opts) do
     case Definitions.lookup(request.type) do
-      {_, operation, _, _, _} -> Operations.invoke(operation, client, request, opts)
-      _ -> {:error, {:not_attempted, :unsupported}}
+      {_, operation, _, _, _} when operation in @native ->
+        Operations.invoke(operation, client, request, opts)
+
+      _ ->
+        {:error, {:not_attempted, :unsupported}}
     end
   end
 

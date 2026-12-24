@@ -1,8 +1,9 @@
 defmodule Jido.Chat.Teams.Operations do
   @moduledoc false
   alias Jido.Chat.{Client, Signal}
-  alias Jido.Chat.Teams.{Adapter, ConversationRef, Normalizer}
+  alias Jido.Chat.Teams.{Adapter, ConversationRef}
 
+  @spec invoke(atom(), Client.t() | term(), map(), keyword()) :: {:ok, map()} | {:error, term()}
   def invoke(operation, %Client{adapter: Adapter} = client, request, opts) do
     credentials = for {key, value} <- client.credentials, is_atom(key), do: {key, value}
 
@@ -21,7 +22,7 @@ defmodule Jido.Chat.Teams.Operations do
     with {:ok, reference} <- ConversationRef.cast(data["room_id"], opts),
          activity <- activity(data["text"]),
          {:ok, raw} <- send(client, reference, data["reply_to_id"], activity, opts) do
-      message(raw, data["room_id"], data["text"], "sent", data["reply_to_id"])
+      message(raw, data["room_id"], data["text"], "sent", nil)
     end
   end
 
@@ -57,12 +58,10 @@ defmodule Jido.Chat.Teams.Operations do
       {:ok,
        %{
          "id" => reference.conversation_id,
-         "kind" => Normalizer.conversation_kind(reference.scope)
+         "kind" => ConversationRef.kind(reference)
        }}
     end
   end
-
-  defp call(_, _, _, _), do: {:error, {:not_attempted, :unsupported}}
 
   defp send(client, reference, reply_to_id, activity, opts) when is_binary(reply_to_id),
     do: client.transport.reply_to_activity(reference, reply_to_id, activity, opts)

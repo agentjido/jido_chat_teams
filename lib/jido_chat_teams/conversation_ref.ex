@@ -82,7 +82,7 @@ defmodule Jido.Chat.Teams.ConversationRef do
       _other -> {:error, :invalid_conversation_reference}
     end
   rescue
-    ArgumentError -> {:error, :invalid_conversation_reference}
+    _ in [ArgumentError, Protocol.UndefinedError] -> {:error, :invalid_conversation_reference}
   end
 
   def decode(_value), do: {:error, :invalid_conversation_reference}
@@ -96,7 +96,7 @@ defmodule Jido.Chat.Teams.ConversationRef do
   def cast(value, _opts) when is_map(value) do
     {:ok, new(value)}
   rescue
-    ArgumentError -> {:error, :invalid_conversation_reference}
+    _ in [ArgumentError, Protocol.UndefinedError] -> {:error, :invalid_conversation_reference}
   end
 
   def cast(@prefix <> _rest = encoded, _opts), do: decode(encoded)
@@ -123,6 +123,18 @@ defmodule Jido.Chat.Teams.ConversationRef do
   end
 
   def cast(_value, _opts), do: {:error, :invalid_conversation_reference}
+
+  @doc """
+  Returns the Jido Chat conversation kind for the reference scope.
+
+  Personal chats are `"direct"`, group chats `"group"` and channels `"channel"`.
+  A reference without a known scope is `"unknown"`.
+  """
+  @spec kind(t()) :: String.t()
+  def kind(%__MODULE__{scope: :personal}), do: "direct"
+  def kind(%__MODULE__{scope: :group_chat}), do: "group"
+  def kind(%__MODULE__{scope: :channel}), do: "channel"
+  def kind(%__MODULE__{}), do: "unknown"
 
   @doc "Returns a plain map suitable for JSON encoding."
   @spec to_map(t()) :: map()

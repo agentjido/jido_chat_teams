@@ -4,6 +4,7 @@ defmodule Jido.Chat.Teams.Normalizer do
   alias Jido.Chat.Signal.{Identity, MessageReceived, MessageUpdated, NormalizationFailed, Policy}
   alias Jido.Chat.Teams.ConversationRef
 
+  @spec normalize(Client.t() | term(), term()) :: {:ok, Delivery.t()} | {:error, term()}
   def normalize(%Client{} = client, input) when is_map(input) or is_list(input) do
     items = if is_list(input), do: input, else: [input]
     delivery_id = "teams:" <> digest({client.id, items})
@@ -33,12 +34,12 @@ defmodule Jido.Chat.Teams.Normalizer do
     case value(activity, "type") do
       "message" -> message(client, delivery_id, activity, index, MessageReceived)
       "messageUpdate" -> message(client, delivery_id, activity, index, MessageUpdated)
-      _ -> failure(client, delivery_id, activity, index, nil, "unsupported_item")
+      _ -> failure(client, delivery_id, activity, index, "unsupported_item")
     end
   end
 
   defp map_item(client, delivery_id, item, index),
-    do: failure(client, delivery_id, item, index, nil, "invalid_item")
+    do: failure(client, delivery_id, item, index, "invalid_item")
 
   defp message(client, delivery_id, activity, index, definition) do
     with {:ok, reference} <- reference(activity),
@@ -61,16 +62,22 @@ defmodule Jido.Chat.Teams.Normalizer do
         )
         |> received_fields(definition, reference, activity)
 
-      signal(client, definition, room, data)
+      case signal(client, definition, room, data) do
+        {:ok, _signal} = ok -> ok
+        _error -> failure(client, delivery_id, activity, index, "invalid_item")
+      end
     else
-      _ -> failure(client, delivery_id, activity, index, nil, "invalid_item")
+      _ -> failure(client, delivery_id, activity, index, "invalid_item")
     end
+  rescue
+    # A malformed activity fails alone instead of discarding its delivery.
+    _ -> failure(client, delivery_id, activity, index, "invalid_item")
   end
 
   # MessageUpdated has no reply or conversation kind fields.
   defp received_fields(data, MessageReceived, reference, activity) do
     data
-    |> Map.put("conversation_kind", conversation_kind(reference.scope))
+    |> Map.put("conversation_kind", ConversationRef.kind(reference))
     |> optional("reply_to_id", identifier(value(activity, "replyToId")))
   end
 
@@ -92,31 +99,22 @@ defmodule Jido.Chat.Teams.Normalizer do
     })
   end
 
-  defp failure(client, delivery_id, item, index, room, code) do
-    data =
-      %{
-        "item_id" => "teams:item:" <> digest(item),
-        "delivery_id" => delivery_id,
-        "code" => code,
-        "item_index" => index,
-        "provider_kind" => "bot_activity"
-      }
-      |> optional("room_id", room)
+  defp failure(client, delivery_id, item, index, code) do
+    data = %{
+      "item_id" => "teams:item:" <> digest(item),
+      "delivery_id" => delivery_id,
+      "code" => code,
+      "item_index" => index,
+      "provider_kind" => "bot_activity"
+    }
 
-    signal(client, NormalizationFailed, room, data)
+    signal(client, NormalizationFailed, nil, data)
   end
 
   defp signal(client, definition, room, data) do
     subject = if is_binary(room), do: Identity.conversation_subject(client.id, room)
     definition.new(data, source: client.source, subject: subject)
   end
-
-  @doc false
-  @spec conversation_kind(ConversationRef.scope()) :: String.t()
-  def conversation_kind(:personal), do: "direct"
-  def conversation_kind(:group_chat), do: "group"
-  def conversation_kind(:channel), do: "channel"
-  def conversation_kind(_), do: "unknown"
 
   defp sender_id(activity) do
     from = value(activity, "from")

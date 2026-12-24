@@ -112,6 +112,19 @@ defmodule Jido.Chat.Teams.AuthTest do
       assert {:ok, "t2"} = TokenCache.fetch(nested)
     end
 
+    test "keys tokens by the application-configured app ID" do
+      responses([ok(%{"access_token" => "for-a"}), ok(%{"access_token" => "for-b"})])
+      on_exit(fn -> Application.delete_env(:jido_chat_teams, :app_id) end)
+      opts = [req: FakeReq, app_password: "secret"]
+
+      Application.put_env(:jido_chat_teams, :app_id, "app-a")
+      assert {:ok, "for-a"} = TokenCache.fetch(opts)
+      Application.put_env(:jido_chat_teams, :app_id, "app-b")
+      assert {:ok, "for-b"} = TokenCache.fetch(opts)
+      assert TokenCache.explicit?(access_token: "t")
+      refute TokenCache.explicit?(access_token: "")
+    end
+
     test "refreshes a token that expires within a minute" do
       responses([
         ok(%{"access_token" => "short", "expires_in" => 30}),
