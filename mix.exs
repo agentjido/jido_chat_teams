@@ -1,7 +1,7 @@
 defmodule Jido.Chat.Teams.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  @version "0.2.0"
   @source_url "https://github.com/agentjido/jido_chat_teams"
   @description "Microsoft Teams adapter package for Jido.Chat"
 
