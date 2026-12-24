@@ -70,6 +70,71 @@ defmodule Jido.Chat.Teams.Auth.JwtVerifierTest do
              JwtVerifier.verify(request, app_id: @app_id, jwks: ctx.jwks, now: @now)
   end
 
+  describe "signing key rotation" do
+    setup ctx do
+      new_private_key = JOSE.JWK.generate_key({:rsa, 2048})
+      {_key_info, new_public_key} = JOSE.JWK.to_public_map(new_private_key)
+      new_public_key = Map.merge(new_public_key, %{"kid" => "new-key", "alg" => "RS256"})
+
+      Process.put(:fake_keys, [ctx.jwks, [new_public_key]])
+      Process.put(:fake_fetches, 0)
+
+      opts = [
+        app_id: @app_id,
+        req: __MODULE__.FakeReq,
+        openid_keys_url: "https://keys.test/#{System.unique_integer([:positive])}",
+        now: @now
+      ]
+
+      # The first fetch caches the old key set.
+      assert :ok =
+               JwtVerifier.verify(request(token(ctx.private_key, valid_claims())), opts)
+
+      assert Process.get(:fake_fetches) == 1
+
+      {:ok, new_private_key: new_private_key, opts: opts}
+    end
+
+    test "refetches keys for an unknown kid", ctx do
+      rotated = request(token(ctx.new_private_key, valid_claims(), "new-key"))
+      opts = Keyword.put(ctx.opts, :openid_refetch_seconds, 0)
+
+      assert :ok = JwtVerifier.verify(rotated, opts)
+      assert Process.get(:fake_fetches) == 2
+    end
+
+    test "rate limits refetches per key URL", ctx do
+      Process.put(:fake_keys, [[]])
+      rotated = request(token(ctx.new_private_key, valid_claims(), "new-key"))
+      eager = Keyword.put(ctx.opts, :openid_refetch_seconds, 0)
+
+      assert {:error, :invalid_signature} = JwtVerifier.verify(rotated, eager)
+      assert {:error, :invalid_signature} = JwtVerifier.verify(rotated, eager)
+      assert Process.get(:fake_fetches) == 3
+
+      # The default interval blocks another refetch right after the last one.
+      assert {:error, :invalid_signature} = JwtVerifier.verify(rotated, ctx.opts)
+      assert Process.get(:fake_fetches) == 3
+    end
+
+    test "does not refetch when the kid is known but the signature is bad", ctx do
+      forged = request(token(ctx.new_private_key, valid_claims(), "test-key"))
+      opts = Keyword.put(ctx.opts, :openid_refetch_seconds, 0)
+
+      assert {:error, :invalid_signature} = JwtVerifier.verify(forged, opts)
+      assert Process.get(:fake_fetches) == 1
+    end
+  end
+
+  defmodule FakeReq do
+    def request(_opts) do
+      [keys | rest] = Process.get(:fake_keys)
+      Process.put(:fake_keys, if(rest == [], do: [keys], else: rest))
+      Process.put(:fake_fetches, Process.get(:fake_fetches) + 1)
+      {:ok, %Req.Response{status: 200, body: %{"keys" => keys}}}
+    end
+  end
+
   defp valid_claims do
     %{
       "iss" => "https://api.botframework.com",
@@ -80,9 +145,9 @@ defmodule Jido.Chat.Teams.Auth.JwtVerifierTest do
     }
   end
 
-  defp token(private_key, claims) do
+  defp token(private_key, claims, kid \\ "test-key") do
     private_key
-    |> JOSE.JWT.sign(%{"alg" => "RS256", "kid" => "test-key"}, claims)
+    |> JOSE.JWT.sign(%{"alg" => "RS256", "kid" => kid}, claims)
     |> JOSE.JWS.compact()
     |> elem(1)
   end
