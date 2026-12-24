@@ -79,37 +79,37 @@ defmodule Jido.Chat.Teams.Transport.ReqClient do
       ]
       |> maybe_put_json(body)
 
-    case req.request(request_opts) do
-      {:ok, %Req.Response{status: status}} when status in 200..299 and method == :delete ->
-        {:ok, true}
+    case {req.request(request_opts), retry_auth? and is_nil(Keyword.get(opts, :access_token))} do
+      {{:ok, %Req.Response{status: 401}}, true} ->
+        TokenCache.invalidate(opts)
 
-      {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
-        {:ok, normalize_body(body)}
-
-      {:ok, %Req.Response{status: 401, body: response_body}} ->
-        if retry_auth? and is_nil(Keyword.get(opts, :access_token)) do
-          TokenCache.invalidate(opts)
-
-          with {:ok, next_token} <- TokenCache.fetch(opts) do
-            do_request(method, url, body, next_token, opts, false)
-          end
-        else
-          {:error, {:http_error, 401, response_body}}
+        with {:ok, next_token} <- TokenCache.fetch(opts) do
+          do_request(method, url, body, next_token, opts, false)
         end
 
-      {:ok, %Req.Response{status: 429} = response} ->
-        {:error, {:rate_limited, retry_after_ms(response)}}
-
-      {:ok, %Req.Response{status: status}} when status in [412, 502, 503, 504] ->
-        {:error, {:http_error, status}}
-
-      {:ok, %Req.Response{status: status, body: response_body}} ->
-        {:error, {:http_error, status, response_body}}
-
-      {:error, reason} ->
-        {:error, reason}
+      {result, _retry?} ->
+        response(method, result)
     end
   end
+
+  defp response(:delete, {:ok, %Req.Response{status: status}}) when status in 200..299,
+    do: {:ok, true}
+
+  defp response(_method, {:ok, %Req.Response{status: status, body: body}})
+       when status in 200..299,
+       do: {:ok, normalize_body(body)}
+
+  defp response(_method, {:ok, %Req.Response{status: 429} = response}),
+    do: {:error, {:rate_limited, retry_after_ms(response)}}
+
+  defp response(_method, {:ok, %Req.Response{status: status}})
+       when status in [412, 502, 503, 504],
+       do: {:error, {:http_error, status}}
+
+  defp response(_method, {:ok, %Req.Response{status: status, body: body}}),
+    do: {:error, {:http_error, status, body}}
+
+  defp response(_method, {:error, reason}), do: {:error, reason}
 
   defp activity_url(%ConversationRef{} = reference) do
     reference.service_url <>

@@ -28,30 +28,30 @@ defmodule Jido.Chat.Teams.Auth do
         redirect: false
       ]
 
-      case req.request(request_opts) do
-        {:ok, %Req.Response{status: status, body: body}}
-        when status in 200..299 and is_map(body) ->
-          case body["access_token"] || body[:access_token] do
-            token when is_binary(token) and token != "" ->
-              {:ok,
-               %{
-                 access_token: token,
-                 expires_in: normalize_expires_in(body["expires_in"] || body[:expires_in]),
-                 token_type: body["token_type"] || body[:token_type] || "Bearer"
-               }}
-
-            _other ->
-              {:error, :missing_access_token}
-          end
-
-        {:ok, %Req.Response{status: status, body: body}} ->
-          {:error, {:oauth_error, status, body}}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
+      request_opts |> req.request() |> token_response()
     end
   end
+
+  defp token_response({:ok, %Req.Response{status: status, body: body}})
+       when status in 200..299 and is_map(body) do
+    case body["access_token"] || body[:access_token] do
+      token when is_binary(token) and token != "" ->
+        {:ok,
+         %{
+           access_token: token,
+           expires_in: normalize_expires_in(body["expires_in"] || body[:expires_in]),
+           token_type: body["token_type"] || body[:token_type] || "Bearer"
+         }}
+
+      _other ->
+        {:error, :missing_access_token}
+    end
+  end
+
+  defp token_response({:ok, %Req.Response{status: status, body: body}}),
+    do: {:error, {:oauth_error, status, body}}
+
+  defp token_response({:error, reason}), do: {:error, reason}
 
   @doc "Returns an adapter credential from direct or nested options."
   @spec credential(keyword(), atom()) :: {:ok, String.t()} | {:error, term()}

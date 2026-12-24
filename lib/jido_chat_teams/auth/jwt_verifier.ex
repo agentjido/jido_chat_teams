@@ -36,6 +36,7 @@ defmodule Jido.Chat.Teams.Auth.JwtVerifier do
   end
 
   @doc false
+  @spec clear_cache() :: :ok
   def clear_cache do
     ensure_table()
     :ets.delete_all_objects(@keys_table)
@@ -46,21 +47,17 @@ defmodule Jido.Chat.Teams.Auth.JwtVerifier do
     headers = request[:headers] || request["headers"] || %{}
 
     case Map.get(headers, "authorization") || Map.get(headers, "Authorization") do
-      value when is_binary(value) ->
-        case String.split(value, ~r/\s+/, parts: 2, trim: true) do
-          [scheme, token] ->
-            if String.downcase(scheme) == "bearer" and token != "" do
-              {:ok, token}
-            else
-              {:error, :invalid_authorization}
-            end
+      value when is_binary(value) -> parse_bearer(value)
+      _other -> {:error, :missing_authorization}
+    end
+  end
 
-          _other ->
-            {:error, :invalid_authorization}
-        end
-
-      _other ->
-        {:error, :missing_authorization}
+  defp parse_bearer(value) do
+    with [scheme, token] <- String.split(value, ~r/\s+/, parts: 2, trim: true),
+         "bearer" <- String.downcase(scheme) do
+      {:ok, token}
+    else
+      _other -> {:error, :invalid_authorization}
     end
   end
 
@@ -127,34 +124,41 @@ defmodule Jido.Chat.Teams.Auth.JwtVerifier do
   end
 
   defp validate_claims(claims, payload, app_id, opts) do
+    with :ok <- validate_identity(claims, app_id, opts),
+         :ok <- validate_lifetime(claims, opts) do
+      validate_service_url(claims, map_get(payload, "serviceUrl"))
+    end
+  end
+
+  defp validate_identity(claims, app_id, opts) do
+    cond do
+      claims["iss"] != Keyword.get(opts, :issuer, @default_issuer) -> {:error, :invalid_issuer}
+      not valid_audience?(claims["aud"], app_id) -> {:error, :invalid_audience}
+      true -> :ok
+    end
+  end
+
+  defp validate_lifetime(claims, opts) do
     now = Keyword.get(opts, :now, System.system_time(:second))
     skew = Keyword.get(opts, :clock_skew_seconds, @default_clock_skew_seconds)
-    issuer = Keyword.get(opts, :issuer, @default_issuer)
-    service_url = map_get(payload, "serviceUrl")
-    token_service_url = claims["serviceurl"] || claims["serviceUrl"]
 
     cond do
-      claims["iss"] != issuer ->
-        {:error, :invalid_issuer}
-
-      not valid_audience?(claims["aud"], app_id) ->
-        {:error, :invalid_audience}
-
-      not is_integer(claims["exp"]) or claims["exp"] < now - skew ->
-        {:error, :expired_token}
-
-      is_integer(claims["nbf"]) and claims["nbf"] > now + skew ->
-        {:error, :token_not_yet_valid}
-
-      not is_binary(service_url) or service_url == "" ->
-        {:error, :missing_service_url}
-
-      normalize_url(token_service_url) != normalize_url(service_url) ->
-        {:error, :service_url_mismatch}
-
-      true ->
-        :ok
+      not is_integer(claims["exp"]) or claims["exp"] < now - skew -> {:error, :expired_token}
+      is_integer(claims["nbf"]) and claims["nbf"] > now + skew -> {:error, :token_not_yet_valid}
+      true -> :ok
     end
+  end
+
+  defp validate_service_url(_claims, service_url)
+       when not is_binary(service_url) or service_url == "",
+       do: {:error, :missing_service_url}
+
+  defp validate_service_url(claims, service_url) do
+    token_service_url = claims["serviceurl"] || claims["serviceUrl"]
+
+    if normalize_url(token_service_url) == normalize_url(service_url),
+      do: :ok,
+      else: {:error, :service_url_mismatch}
   end
 
   defp valid_audience?(audience, app_id) when is_binary(audience), do: audience == app_id

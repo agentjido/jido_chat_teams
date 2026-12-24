@@ -1,6 +1,10 @@
 defmodule Jido.Chat.Teams.LiveIntegrationTest do
   use ExUnit.Case, async: false
   @moduletag :live
+
+  alias Jido.Chat.Client
+  alias Jido.Chat.Teams.Adapter
+
   @run_live System.get_env("RUN_LIVE_TEAMS_TESTS") in ["1", "true", "TRUE", "yes", "on"]
 
   if not @run_live do
@@ -21,7 +25,7 @@ defmodule Jido.Chat.Teams.LiveIntegrationTest do
     room = System.fetch_env!("TEAMS_TEST_CONVERSATION_REF")
 
     client =
-      Jido.Chat.Client.new!(Jido.Chat.Teams.Adapter,
+      Client.new!(Adapter,
         id: "teams-live",
         credentials: %{app_id: app_id, app_password: password}
       )
