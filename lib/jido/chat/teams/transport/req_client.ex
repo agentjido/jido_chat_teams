@@ -173,7 +173,7 @@ defmodule Jido.Chat.Teams.Transport.ReqClient do
   defp media_body(_response, _max_bytes), do: {:error, :invalid_media_body}
 
   defp retry_unauthorized(url, opts, retry_auth?, max_bytes, redirects_left) do
-    if retry_auth? and is_nil(Keyword.get(opts, :access_token)) do
+    if retry_auth? and not TokenCache.explicit?(opts) do
       TokenCache.invalidate(opts)
       download_with_token(url, opts, false, max_bytes, redirects_left)
     else
@@ -254,7 +254,7 @@ defmodule Jido.Chat.Teams.Transport.ReqClient do
         {:ok, normalize_body(body)}
 
       {:ok, %Req.Response{status: 401, body: response_body}} ->
-        if retry_auth? and is_nil(Keyword.get(opts, :access_token)) do
+        if retry_auth? and not TokenCache.explicit?(opts) do
           TokenCache.invalidate(opts)
 
           with {:ok, next_token} <- TokenCache.fetch(opts) do

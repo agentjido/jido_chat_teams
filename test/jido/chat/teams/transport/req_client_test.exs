@@ -72,6 +72,38 @@ defmodule Jido.Chat.Teams.Transport.ReqClientTest do
     refute_received {:request, _other}
   end
 
+  test "treats an empty access token as absent and refreshes it after a 401" do
+    responses([
+      token(200, "stale"),
+      ok(401, "expired"),
+      token(200, "fresh"),
+      ok(200, %{"id" => "activity-1"})
+    ])
+
+    assert {:ok, %{"id" => "activity-1"}} =
+             ReqClient.send_activity(
+               reference(),
+               %{"type" => "message"},
+               credentials(access_token: "")
+             )
+
+    sent_tokens =
+      for {:request, request} <- drain(),
+          {"authorization", value} <- request[:headers] || [],
+          do: value
+
+    assert sent_tokens == ["Bearer stale", "Bearer fresh"]
+  end
+
+  test "does not refresh an explicit access token after a 401" do
+    responses([ok(401, "denied")])
+
+    assert {:error, {:http_error, 401, "denied"}} =
+             ReqClient.send_activity(reference(), %{}, req: FakeReq, access_token: "direct-token")
+
+    assert [_one_request] = drain()
+  end
+
   test "returns the Microsoft retry interval for a rate limit" do
     responses([
       {:ok,
@@ -325,6 +357,15 @@ defmodule Jido.Chat.Teams.Transport.ReqClientTest do
   end
 
   defp responses(values), do: Process.put(:responses, values)
+
+  defp drain(acc \\ []) do
+    receive do
+      message -> drain([message | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
   defp ok(status, body), do: ok(status, body, %{})
 
   defp ok(status, body, headers),

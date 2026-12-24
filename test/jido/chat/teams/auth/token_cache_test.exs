@@ -48,5 +48,26 @@ defmodule Jido.Chat.Teams.Auth.TokenCacheTest do
     assert_received {:request, _request}
   end
 
+  test "keeps tokens apart for apps configured through the application env" do
+    on_exit(fn -> Application.delete_env(:jido_chat_teams, :app_id) end)
+    opts = [req: FakeReq, app_password: "secret"]
+
+    Application.put_env(:jido_chat_teams, :app_id, "app-a")
+    assert {:ok, _token} = TokenCache.fetch(opts)
+    assert_received {:request, request_a}
+    assert request_a[:form][:client_id] == "app-a"
+
+    Application.put_env(:jido_chat_teams, :app_id, "app-b")
+    assert {:ok, _token} = TokenCache.fetch(opts)
+    assert_received {:request, request_b}
+    assert request_b[:form][:client_id] == "app-b"
+  end
+
+  test "reports whether the caller supplied an access token" do
+    assert TokenCache.explicit?(access_token: "token")
+    refute TokenCache.explicit?(access_token: "")
+    refute TokenCache.explicit?([])
+  end
+
   defp opts(extra), do: [req: FakeReq, app_id: "app-1", app_password: "secret"] ++ extra
 end
