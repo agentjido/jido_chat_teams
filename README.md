@@ -1,5 +1,11 @@
 # Jido Chat Teams
 
+> [!NOTE]
+> This package is the maintained legacy line of the Microsoft Teams adapter. It
+> receives fixes, but new adapter work now happens in Jido Chat v3, which
+> consolidates the adapters into
+> [agentjido/jido_chat](https://github.com/agentjido/jido_chat).
+
 `jido_chat_teams` is an early Microsoft Teams adapter for the `Jido.Chat` ecosystem.
 It uses the Microsoft Bot Connector Activity Protocol. It does not require a Node.js
 or .NET sidecar.
@@ -38,7 +44,7 @@ Add the package to the dependencies in your Mix project:
 ```elixir
 def deps do
   [
-    {:jido_chat_teams, "~> 0.1.0"}
+    {:jido_chat_teams, "~> 0.2"}
   ]
 end
 ```
