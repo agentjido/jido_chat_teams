@@ -30,49 +30,51 @@ defmodule Jido.Chat.Teams.Normalizer do
   end
 
   defp map_item(client, delivery_id, activity, index) when is_map(activity) do
-    type = value(activity, "type")
-
-    if type in ["message", "messageUpdate"] do
-      with {:ok, reference} <- reference(activity),
-           room <- ConversationRef.encode(reference),
-           id when is_binary(id) and id != "" <- identifier(value(activity, "id")),
-           sender when is_binary(sender) and sender != "" <- sender_id(activity) do
-        definition = if type == "messageUpdate", do: MessageUpdated, else: MessageReceived
-
-        data =
-          %{
-            "item_id" => "teams:item:" <> digest(activity),
-            "delivery_id" => delivery_id,
-            "room_id" => room,
-            "message_id" => id,
-            "sender" =>
-              %{"id" => sender} |> optional("display_name", get_in(activity, ["from", "name"])),
-            "text" => value(activity, "text") || ""
-          }
-          |> optional("reply_to_id", identifier(value(activity, "replyToId")))
-          |> optional(
-            "timestamp",
-            value(activity, "timestamp") || value(activity, "localTimestamp")
-          )
-          |> received_fields(definition, reference)
-
-        signal(client, definition, room, data)
-      else
-        _ -> failure(client, delivery_id, activity, index, nil, "invalid_item")
-      end
-    else
-      failure(client, delivery_id, activity, index, nil, "unsupported_item")
+    case value(activity, "type") do
+      "message" -> message(client, delivery_id, activity, index, MessageReceived)
+      "messageUpdate" -> message(client, delivery_id, activity, index, MessageUpdated)
+      _ -> failure(client, delivery_id, activity, index, nil, "unsupported_item")
     end
   end
 
   defp map_item(client, delivery_id, item, index),
     do: failure(client, delivery_id, item, index, nil, "invalid_item")
 
-  defp received_fields(data, MessageReceived, reference) do
-    Map.put(data, "conversation_kind", conversation_kind(reference.scope))
+  defp message(client, delivery_id, activity, index, definition) do
+    with {:ok, reference} <- reference(activity),
+         room <- ConversationRef.encode(reference),
+         id when is_binary(id) and id != "" <- identifier(value(activity, "id")),
+         sender when is_binary(sender) and sender != "" <- sender_id(activity) do
+      data =
+        %{
+          "item_id" => "teams:item:" <> digest(activity),
+          "delivery_id" => delivery_id,
+          "room_id" => room,
+          "message_id" => id,
+          "sender" =>
+            %{"id" => sender} |> optional("display_name", value(value(activity, "from"), "name")),
+          "text" => value(activity, "text") || ""
+        }
+        |> optional(
+          "timestamp",
+          value(activity, "timestamp") || value(activity, "localTimestamp")
+        )
+        |> received_fields(definition, reference, activity)
+
+      signal(client, definition, room, data)
+    else
+      _ -> failure(client, delivery_id, activity, index, nil, "invalid_item")
+    end
   end
 
-  defp received_fields(data, _, _), do: data
+  # MessageUpdated has no reply or conversation kind fields.
+  defp received_fields(data, MessageReceived, reference, activity) do
+    data
+    |> Map.put("conversation_kind", conversation_kind(reference.scope))
+    |> optional("reply_to_id", identifier(value(activity, "replyToId")))
+  end
+
+  defp received_fields(data, _, _, _), do: data
 
   defp reference(activity) do
     channel = value(activity, "channelData") || %{}
@@ -109,10 +111,12 @@ defmodule Jido.Chat.Teams.Normalizer do
     definition.new(data, source: client.source, subject: subject)
   end
 
-  defp conversation_kind(:personal), do: "direct"
-  defp conversation_kind(:group_chat), do: "group"
-  defp conversation_kind(:channel), do: "channel"
-  defp conversation_kind(_), do: "unknown"
+  @doc false
+  @spec conversation_kind(ConversationRef.scope()) :: String.t()
+  def conversation_kind(:personal), do: "direct"
+  def conversation_kind(:group_chat), do: "group"
+  def conversation_kind(:channel), do: "channel"
+  def conversation_kind(_), do: "unknown"
 
   defp sender_id(activity) do
     from = value(activity, "from")

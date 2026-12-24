@@ -1,7 +1,7 @@
 defmodule Jido.Chat.Teams.Operations do
   @moduledoc false
   alias Jido.Chat.{Client, Signal}
-  alias Jido.Chat.Teams.{Adapter, ConversationRef}
+  alias Jido.Chat.Teams.{Adapter, ConversationRef, Normalizer}
 
   def invoke(operation, %Client{adapter: Adapter} = client, request, opts) do
     credentials = for {key, value} <- client.credentials, is_atom(key), do: {key, value}
@@ -54,15 +54,11 @@ defmodule Jido.Chat.Teams.Operations do
 
   defp call(:fetch_metadata, _client, data, opts) do
     with {:ok, reference} <- ConversationRef.cast(data["room_id"], opts) do
-      title = reference.channel_id || reference.team_id
-
       {:ok,
        %{
          "id" => reference.conversation_id,
-         "room_id" => data["room_id"],
-         "kind" => "conversation"
-       }
-       |> optional("title", title)}
+         "kind" => Normalizer.conversation_kind(reference.scope)
+       }}
     end
   end
 
@@ -92,6 +88,4 @@ defmodule Jido.Chat.Teams.Operations do
 
   defp identifier(nil), do: nil
   defp identifier(value), do: to_string(value)
-  defp optional(map, _key, nil), do: map
-  defp optional(map, key, value), do: Map.put(map, key, value)
 end
