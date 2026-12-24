@@ -1,0 +1,8 @@
+[
+  "lib/jido_chat_teams/operations.ex",
+  "lib/jido_chat_teams/normalizer.ex",
+  "lib/jido_chat_teams/transport/req_client.ex",
+  "lib/jido_chat_teams/auth/jwt_verifier.ex",
+  "lib/jido_chat_teams/conversation_ref.ex",
+  "test/jido/chat/teams/adapter_test.exs"
+]

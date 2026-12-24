@@ -1,0 +1,9 @@
+[
+  "README.md",
+  "usage-rules.md",
+  "lib/jido_chat_teams.ex",
+  "lib/jido_chat_teams/adapter.ex",
+  "lib/jido_chat_teams/conversation_ref.ex",
+  "lib/jido_chat_teams/auth/jwt_verifier.ex",
+  "test/jido/chat/teams/adapter_test.exs"
+]

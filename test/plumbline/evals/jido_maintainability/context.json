@@ -1,0 +1,10 @@
+[
+  "README.md",
+  "lib/jido_chat_teams/adapter.ex",
+  "lib/jido_chat_teams/operations.ex",
+  "lib/jido_chat_teams/normalizer.ex",
+  "lib/jido_chat_teams/transport.ex",
+  "lib/jido_chat_teams/transport/req_client.ex",
+  "lib/jido_chat_teams/auth.ex",
+  "lib/jido_chat_teams/auth/token_cache.ex"
+]
