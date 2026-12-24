@@ -24,7 +24,11 @@ client =
 ```
 
 Credentials can also use the `microsoft_app_id` and `microsoft_app_password`
-names, or come from the `:jido_chat_teams` application environment. Transport
+names, or come from the `:jido_chat_teams` application environment. A
+single-tenant bot also sets `app_tenant_id` (or `microsoft_app_tenant_id`) to
+its Microsoft Entra tenant GUID or domain, and tokens then come from that
+tenant's endpoint. Without it the adapter uses the multi-tenant
+`botframework.com` endpoint. An explicit `token_url` overrides both. Transport
 options such as `:allowed_service_hosts`, `:token_url` and `:scope` go in
 `config:`.
 

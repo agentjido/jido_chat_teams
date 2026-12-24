@@ -23,6 +23,7 @@ defmodule Jido.Chat.Teams.PublicAPITest do
   public_api Jido.Chat.Teams.Auth do
     @spec credential(keyword(), atom()) :: {:error, term()} | {:ok, String.t()}
     @spec fetch_token(keyword()) :: {:error, term()} | {:ok, map()}
+    @spec token_url(keyword()) :: {:error, term()} | {:ok, String.t()}
   end
 
   public_api Jido.Chat.Teams.Auth.JwtVerifier do

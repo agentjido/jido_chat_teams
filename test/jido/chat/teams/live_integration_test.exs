@@ -27,7 +27,14 @@ defmodule Jido.Chat.Teams.LiveIntegrationTest do
     client =
       Client.new!(Adapter,
         id: "teams-live",
-        credentials: %{app_id: app_id, app_password: password}
+        credentials:
+          %{app_id: app_id, app_password: password}
+          |> then(fn credentials ->
+            case System.get_env("MICROSOFT_APP_TENANT_ID") do
+              tenant when tenant in [nil, ""] -> credentials
+              tenant -> Map.put(credentials, :app_tenant_id, tenant)
+            end
+          end)
       )
 
     text = "jido teams live #{System.system_time(:millisecond)}"

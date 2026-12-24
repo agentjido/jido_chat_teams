@@ -78,6 +78,46 @@ defmodule Jido.Chat.Teams.AuthTest do
     end
   end
 
+  describe "token_url/1" do
+    @tenant_guid "8f2a6c1e-3b4d-4e5f-9a7b-1c2d3e4f5a6b"
+    @default_url "https://login.microsoftonline.com/botframework.com/oauth2/v2.0/token"
+
+    test "keeps an explicit token URL ahead of the app tenant" do
+      assert {:ok, "https://login.example.test/token"} =
+               Auth.token_url(
+                 token_url: "https://login.example.test/token",
+                 app_tenant_id: @tenant_guid
+               )
+    end
+
+    test "reads the app tenant from its alias, nested credentials and the application env" do
+      expected = {:ok, tenant_url(@tenant_guid)}
+
+      assert expected == Auth.token_url(microsoft_app_tenant_id: @tenant_guid)
+      assert expected == Auth.token_url(credentials: %{app_tenant_id: @tenant_guid})
+      assert expected == Auth.token_url(credentials: %{"microsoft_app_tenant_id" => @tenant_guid})
+
+      Application.put_env(:jido_chat_teams, :app_tenant_id, @tenant_guid)
+      on_exit(fn -> Application.delete_env(:jido_chat_teams, :app_tenant_id) end)
+      assert expected == Auth.token_url([])
+    end
+
+    test "ignores the conversation tenant_id and rejects an invalid app tenant" do
+      assert {:ok, @default_url} = Auth.token_url(tenant_id: @tenant_guid)
+      assert {:error, {:invalid_credential, :app_tenant_id}} = Auth.token_url(app_tenant_id: "x")
+    end
+
+    test "requests the token from the app tenant endpoint" do
+      responses([ok(%{"access_token" => "t1"})])
+
+      assert {:ok, %{access_token: "t1"}} =
+               Auth.fetch_token(opts() ++ [app_tenant_id: @tenant_guid])
+
+      assert_received {:token_request, request}
+      assert request[:url] == tenant_url(@tenant_guid)
+    end
+  end
+
   describe "credential/2" do
     test "reads direct, nested and application credentials in that order" do
       assert {:ok, "direct"} =
@@ -136,6 +176,7 @@ defmodule Jido.Chat.Teams.AuthTest do
     end
   end
 
+  defp tenant_url(tenant), do: "https://login.microsoftonline.com/#{tenant}/oauth2/v2.0/token"
   defp opts, do: [req: FakeReq, app_id: "app", app_password: "secret"]
   defp responses(values), do: Process.put(:responses, values)
   defp ok(body), do: {:ok, %Req.Response{status: 200, body: body}}

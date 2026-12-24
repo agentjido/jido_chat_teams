@@ -27,7 +27,11 @@ defmodule Jido.Chat.Teams.Auth.TokenCache do
   @spec invalidate(keyword()) :: :ok
   def invalidate(opts) when is_list(opts) do
     ensure_table()
-    :ets.delete(@table, cache_key(opts))
+
+    with {:ok, token_url} <- Auth.token_url(opts) do
+      :ets.delete(@table, cache_key(opts, token_url))
+    end
+
     :ok
   end
 
@@ -41,7 +45,13 @@ defmodule Jido.Chat.Teams.Auth.TokenCache do
 
   defp fetch_cached(opts) do
     ensure_table()
-    key = cache_key(opts)
+
+    with {:ok, token_url} <- Auth.token_url(opts) do
+      lookup_or_fetch(opts, cache_key(opts, token_url))
+    end
+  end
+
+  defp lookup_or_fetch(opts, key) do
     now = System.system_time(:second)
 
     case :ets.lookup(@table, key) do
@@ -57,16 +67,16 @@ defmodule Jido.Chat.Teams.Auth.TokenCache do
     end
   end
 
-  # Uses the same credential lookup as the token request, so the key always
-  # names the app whose token it holds.
-  defp cache_key(opts) do
+  # Uses the same credential lookup and resolved token URL as the token
+  # request, so the key names the app and tenant whose token it holds.
+  defp cache_key(opts, token_url) do
     app_id =
       case Auth.credential(opts, :app_id) do
         {:ok, app_id} -> app_id
         {:error, _reason} -> nil
       end
 
-    {app_id, Keyword.get(opts, :token_url, :default), Keyword.get(opts, :scope, :default)}
+    {app_id, token_url, Keyword.get(opts, :scope, :default)}
   end
 
   defp ensure_table do
