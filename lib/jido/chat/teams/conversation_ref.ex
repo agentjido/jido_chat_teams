@@ -82,7 +82,7 @@ defmodule Jido.Chat.Teams.ConversationRef do
       _other -> {:error, :invalid_conversation_reference}
     end
   rescue
-    ArgumentError -> {:error, :invalid_conversation_reference}
+    _ in [ArgumentError, Protocol.UndefinedError] -> {:error, :invalid_conversation_reference}
   end
 
   def decode(_value), do: {:error, :invalid_conversation_reference}
@@ -96,7 +96,7 @@ defmodule Jido.Chat.Teams.ConversationRef do
   def cast(value, _opts) when is_map(value) do
     {:ok, new(value)}
   rescue
-    ArgumentError -> {:error, :invalid_conversation_reference}
+    _ in [ArgumentError, Protocol.UndefinedError] -> {:error, :invalid_conversation_reference}
   end
 
   def cast(@prefix <> _rest = encoded, _opts), do: decode(encoded)
