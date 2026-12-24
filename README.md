@@ -39,12 +39,13 @@ Graph is not in the normal send path.
 
 ## Install
 
-Add the package to the dependencies in your Mix project:
+This package is not published to Hex. Add it to the dependencies in your Mix
+project from GitHub, pinned to a release tag:
 
 ```elixir
 def deps do
   [
-    {:jido_chat_teams, "~> 0.2"}
+    {:jido_chat_teams, github: "agentjido/jido_chat_teams", tag: "v0.2.0"}
   ]
 end
 ```
