@@ -40,5 +40,59 @@ defmodule Jido.Chat.Teams.ConversationRefTest do
   test "rejects invalid encoded data" do
     assert {:error, :invalid_conversation_reference} =
              ConversationRef.decode("teamsref:v1:not-base64")
+
+    for json <- [~s(["list"]), ~s({"conversation_id":"c1"}), "not json"] do
+      encoded = "teamsref:v1:" <> Base.url_encode64(json, padding: false)
+      assert {:error, :invalid_conversation_reference} = ConversationRef.decode(encoded)
+    end
+
+    assert {:error, :invalid_conversation_reference} = ConversationRef.decode("other:v1:x")
+  end
+
+  test "builds from keywords and requires the conversation ID and service URL" do
+    assert %ConversationRef{conversation_id: "42", scope: :group_chat, user_id: "7"} =
+             ConversationRef.new(
+               conversation_id: 42,
+               service_url: " https://smba.trafficmanager.net/amer/ ",
+               scope: "groupChat",
+               user_id: 7
+             )
+
+    assert_raise ArgumentError, fn ->
+      ConversationRef.new(conversation_id: "c1", service_url: "")
+    end
+  end
+
+  test "casts structs, encoded references, maps and nested reference options" do
+    reference = ConversationRef.new(conversation_id: "c1", service_url: "https://s.test")
+
+    assert {:ok, ^reference} = ConversationRef.cast(reference)
+    assert {:ok, ^reference} = ConversationRef.cast(ConversationRef.encode(reference))
+
+    assert {:ok, ^reference} =
+             ConversationRef.cast(%{"conversation_id" => "c1", "service_url" => "https://s.test"})
+
+    assert {:error, :invalid_conversation_reference} =
+             ConversationRef.cast(%{"conversation_id" => "c1"})
+
+    assert {:error, :invalid_conversation_reference} = ConversationRef.cast(42)
+
+    assert {:ok, %ConversationRef{tenant_id: "t1", scope: :channel}} =
+             ConversationRef.cast("c1",
+               conversation_ref: %{"service_url" => "https://s.test", "tenant_id" => "t1"},
+               scope: "channel"
+             )
+  end
+
+  test "omits unknown scopes and empty fields from the map form" do
+    reference =
+      ConversationRef.new(conversation_id: "c1", service_url: "https://s.test", scope: "meeting")
+
+    assert reference.scope == nil
+
+    assert ConversationRef.to_map(reference) == %{
+             "conversation_id" => "c1",
+             "service_url" => "https://s.test"
+           }
   end
 end

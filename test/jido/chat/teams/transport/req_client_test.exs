@@ -105,6 +105,113 @@ defmodule Jido.Chat.Teams.Transport.ReqClientTest do
     refute_received {:request, _opts}
   end
 
+  test "updates and deletes activities by ID" do
+    responses([ok(200, ""), ok(204, nil)])
+    opts = [req: FakeReq, access_token: "direct-token"]
+
+    assert {:ok, %{}} = ReqClient.update_activity(reference(), "a1", %{"text" => "x"}, opts)
+    assert_received {:request, update}
+    assert update[:method] == :put
+    assert update[:url] =~ "/activities/a1"
+
+    assert {:ok, true} = ReqClient.delete_activity(reference(), "a1", opts)
+    assert_received {:request, delete}
+    assert delete[:method] == :delete
+    refute Keyword.has_key?(delete, :json)
+  end
+
+  test "wraps a non-map success body" do
+    responses([ok(201, "created"), ok(200, nil)])
+    opts = [req: FakeReq, access_token: "direct-token"]
+
+    assert {:ok, %{"body" => "created"}} = ReqClient.send_activity(reference(), %{}, opts)
+    assert {:ok, %{}} = ReqClient.send_activity(reference(), %{}, opts)
+  end
+
+  test "refreshes a cached token once after a 401" do
+    responses([
+      ok(200, %{"access_token" => "stale"}),
+      ok(401, "expired"),
+      ok(200, %{"access_token" => "fresh"}),
+      ok(401, "still expired")
+    ])
+
+    assert {:error, {:http_error, 401, "still expired"}} =
+             ReqClient.send_activity(reference(), %{},
+               req: FakeReq,
+               app_id: "app-1",
+               app_password: "secret"
+             )
+
+    tokens =
+      for {:request, request} <- drain(), {"authorization", value} <- request[:headers] || [] do
+        value
+      end
+
+    assert tokens == ["Bearer stale", "Bearer fresh"]
+  end
+
+  test "does not refresh an explicit token after a 401" do
+    responses([ok(401, %{"error" => "denied"})])
+
+    assert {:error, {:http_error, 401, %{"error" => "denied"}}} =
+             ReqClient.send_activity(reference(), %{}, req: FakeReq, access_token: "direct-token")
+
+    assert [_one_request] = drain()
+  end
+
+  test "maps transient, client and transport failures" do
+    responses([
+      ok(503, "busy"),
+      ok(412, "precondition"),
+      ok(404, %{"error" => "missing"}),
+      {:error, :econnrefused},
+      {:ok, %Req.Response{status: 429, headers: %{"retry-after" => ["soon"]}}},
+      {:ok, %Req.Response{status: 429, headers: %{}}}
+    ])
+
+    opts = [req: FakeReq, access_token: "direct-token"]
+
+    assert {:error, {:http_error, 503}} = ReqClient.send_activity(reference(), %{}, opts)
+    assert {:error, {:http_error, 412}} = ReqClient.send_activity(reference(), %{}, opts)
+
+    assert {:error, {:http_error, 404, %{"error" => "missing"}}} =
+             ReqClient.send_activity(reference(), %{}, opts)
+
+    assert {:error, :econnrefused} = ReqClient.send_activity(reference(), %{}, opts)
+    assert {:error, {:rate_limited, 1000}} = ReqClient.send_activity(reference(), %{}, opts)
+    assert {:error, {:rate_limited, 1000}} = ReqClient.send_activity(reference(), %{}, opts)
+  end
+
+  test "requires HTTPS and accepts configured hosts and their subdomains" do
+    opts = [req: FakeReq, access_token: "direct-token", allowed_service_hosts: ["Example.TEST"]]
+
+    for url <- ["http://smba.trafficmanager.net/amer", "https:no-host"] do
+      reference = ConversationRef.new(%{conversation_id: "c1", service_url: url})
+      assert {:error, :invalid_service_url} = ReqClient.send_activity(reference, %{}, opts)
+    end
+
+    responses([ok(200, %{"id" => "ok"})])
+
+    reference =
+      ConversationRef.new(%{conversation_id: "c1", service_url: "https://eu.example.test"})
+
+    assert {:ok, %{"id" => "ok"}} = ReqClient.send_activity(reference, %{}, opts)
+
+    reference =
+      ConversationRef.new(%{conversation_id: "c1", service_url: "https://badexample.test"})
+
+    assert {:error, :untrusted_service_url} = ReqClient.send_activity(reference, %{}, opts)
+  end
+
+  defp drain(acc \\ []) do
+    receive do
+      message -> drain([message | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
   defp reference do
     ConversationRef.new(%{
       conversation_id: "19:thread@thread.tacv2",

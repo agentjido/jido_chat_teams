@@ -62,8 +62,14 @@ defmodule Jido.Chat.Teams.MixProject do
       {:ex_doc, "~> 0.34", only: :dev, runtime: false},
       {:excoveralls, "~> 0.18", only: [:dev, :test]},
       {:git_hooks, "~> 0.8", only: [:dev, :test], runtime: false},
-      {:git_ops, "~> 2.9", only: :dev, runtime: false}
+      {:git_ops, "~> 2.9", only: :dev, runtime: false},
+      {:plumbline, "1.0.0-rc.1", only: plumbline_envs(), runtime: false}
     ]
+  end
+
+  # Plumbline requires Elixir 1.20. Keep the dependency in the lock on older versions.
+  defp plumbline_envs do
+    if Version.match?(System.version(), "~> 1.20"), do: [:dev, :test], else: []
   end
 
   defp aliases do
@@ -100,7 +106,17 @@ defmodule Jido.Chat.Teams.MixProject do
       main: "readme",
       source_ref: "v#{@version}",
       source_url: @source_url,
-      extras: ["README.md", "usage-rules.md"]
+      extras: ["README.md", "usage-rules.md"],
+      groups_for_modules: [
+        Adapter: [Jido.Chat.Teams, Jido.Chat.Teams.Adapter, Jido.Chat.Teams.ConversationRef],
+        Rendering: [Jido.Chat.Teams.CardRenderer, Jido.Chat.Teams.ModalRenderer],
+        Authentication: [
+          Jido.Chat.Teams.Auth,
+          Jido.Chat.Teams.Auth.JwtVerifier,
+          Jido.Chat.Teams.Auth.TokenCache
+        ],
+        Transport: [Jido.Chat.Teams.Transport, Jido.Chat.Teams.Transport.ReqClient]
+      ]
     ]
   end
 end

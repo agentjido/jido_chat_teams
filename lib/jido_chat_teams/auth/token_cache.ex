@@ -29,6 +29,7 @@ defmodule Jido.Chat.Teams.Auth.TokenCache do
   end
 
   @doc false
+  @spec clear() :: :ok
   def clear do
     ensure_table()
     :ets.delete_all_objects(@table)

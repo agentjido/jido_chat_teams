@@ -69,6 +69,118 @@ defmodule Jido.Chat.Teams.Auth.JwtVerifierTest do
              JwtVerifier.verify(request, app_id: @app_id, jwks: ctx.jwks, now: @now)
   end
 
+  defmodule FakeReq do
+    def request(opts) do
+      send(Process.get(:test_pid), {:keys_request, opts[:url]})
+      Process.get(:keys_response)
+    end
+  end
+
+  test "accepts JWKS documents with string or atom keys and an audience list", ctx do
+    request = request(token(ctx.private_key, Map.put(valid_claims(), "aud", ["x", @app_id])))
+
+    for jwks <- [%{"keys" => ctx.jwks}, %{keys: ctx.jwks}] do
+      assert :ok = JwtVerifier.verify(request, app_id: @app_id, jwks: jwks, now: @now)
+    end
+  end
+
+  test "reads string-keyed requests with a capitalized Authorization header", ctx do
+    request = %{
+      "headers" => %{"Authorization" => "bearer " <> token(ctx.private_key, valid_claims())},
+      "payload" => %{serviceUrl: @service_url}
+    }
+
+    assert :ok = JwtVerifier.verify(request, app_id: @app_id, jwks: ctx.jwks, now: @now)
+  end
+
+  test "rejects each invalid claim with its own reason", ctx do
+    cases = [
+      {Map.put(valid_claims(), "iss", "https://evil.test"), :invalid_issuer},
+      {Map.put(valid_claims(), "aud", 42), :invalid_audience},
+      {Map.delete(valid_claims(), "exp"), :expired_token},
+      {Map.put(valid_claims(), "nbf", @now + 301), :token_not_yet_valid}
+    ]
+
+    for {claims, reason} <- cases do
+      assert {:error, ^reason} =
+               JwtVerifier.verify(request(token(ctx.private_key, claims)),
+                 app_id: @app_id,
+                 jwks: ctx.jwks,
+                 now: @now
+               )
+    end
+
+    assert :ok =
+             JwtVerifier.verify(request(token(ctx.private_key, valid_claims())),
+               app_id: @app_id,
+               jwks: ctx.jwks,
+               now: @now + 600 + 300
+             )
+  end
+
+  test "requires the activity service URL", ctx do
+    request = %{request(token(ctx.private_key, valid_claims())) | payload: %{}}
+
+    assert {:error, :missing_service_url} =
+             JwtVerifier.verify(request, app_id: @app_id, jwks: ctx.jwks, now: @now)
+  end
+
+  test "rejects a non-bearer header and a token signed by another key", ctx do
+    signed = token(ctx.private_key, valid_claims())
+    other_key = JOSE.JWK.generate_key({:rsa, 2048})
+
+    for header <- ["Basic abc", "Bearer", signed] do
+      request = %{headers: %{"authorization" => header}, payload: %{"serviceUrl" => @service_url}}
+
+      assert {:error, :invalid_authorization} =
+               JwtVerifier.verify(request, app_id: @app_id, jwks: ctx.jwks, now: @now)
+    end
+
+    assert {:error, :invalid_signature} =
+             JwtVerifier.verify(request(token(other_key, valid_claims())),
+               app_id: @app_id,
+               jwks: [%{"kty" => "broken"} | ctx.jwks],
+               now: @now
+             )
+  end
+
+  test "fetches signing keys once and serves later requests from the cache", ctx do
+    Process.put(:test_pid, self())
+    Process.put(:keys_response, {:ok, %Req.Response{status: 200, body: %{"keys" => ctx.jwks}}})
+    url = "https://keys.test/#{System.unique_integer([:positive])}"
+    opts = [app_id: @app_id, now: @now, req: FakeReq, openid_keys_url: url]
+    request = request(token(ctx.private_key, valid_claims()))
+
+    assert :ok = JwtVerifier.verify(request, opts)
+    assert :ok = JwtVerifier.verify(request, opts)
+    assert_received {:keys_request, ^url}
+    refute_received {:keys_request, _}
+
+    assert :ok = JwtVerifier.clear_cache()
+    Process.put(:keys_response, {:ok, %Req.Response{status: 200, body: %{keys: ctx.jwks}}})
+    assert :ok = JwtVerifier.verify(request, opts)
+    assert_received {:keys_request, ^url}
+  end
+
+  test "returns key endpoint failures without caching them", ctx do
+    Process.put(:test_pid, self())
+    request = request(token(ctx.private_key, valid_claims()))
+
+    for {response, expected} <- [
+          {{:ok, %Req.Response{status: 503, body: "down"}}, {:openid_keys_error, 503, "down"}},
+          {{:error, :timeout}, :timeout}
+        ] do
+      Process.put(:keys_response, response)
+      url = "https://keys.test/#{System.unique_integer([:positive])}"
+      opts = [app_id: @app_id, now: @now, req: FakeReq, openid_keys_url: url]
+
+      assert {:error, ^expected} = JwtVerifier.verify(request, opts)
+      assert {:error, ^expected} = JwtVerifier.verify(request, opts)
+      assert_received {:keys_request, ^url}
+      assert_received {:keys_request, ^url}
+    end
+  end
+
   defp valid_claims do
     %{
       "iss" => "https://api.botframework.com",

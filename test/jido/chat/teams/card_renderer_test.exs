@@ -145,5 +145,147 @@ defmodule Jido.Chat.Teams.CardRendererTest do
   test "passes a raw Adaptive Card through" do
     card = %{"type" => "AdaptiveCard", "version" => "1.4", "body" => []}
     assert CardRenderer.render(card) == card
+
+    assert CardRenderer.render(%{type: "AdaptiveCard", version: "1.4", body: []}) == card
+  end
+
+  test "publishes the Teams attachment type and typeahead choice limit" do
+    assert CardRenderer.content_type() == "application/vnd.microsoft.card.adaptive"
+    assert CardRenderer.max_choices() == 15
+  end
+
+  test "renders a plain card map after normalizing it" do
+    assert %{"body" => [title, markdown]} =
+             CardRenderer.render(%{title: "Plain", markdown: "**bold**"})
+
+    assert title == %{
+             "type" => "TextBlock",
+             "text" => "Plain",
+             "wrap" => true,
+             "size" => "Large",
+             "weight" => "Bolder"
+           }
+
+    assert markdown["text"] =~ "bold"
+  end
+
+  test "renders text, sections, fields, images, dividers and links" do
+    card =
+      Card.new(%{
+        title: "",
+        components: [
+          Card.text("Hello"),
+          Card.section(title: "Overview", text: "ignored"),
+          Card.section(text: "Body only"),
+          Card.fields([Card.field("Owner", "Ada"), %{kind: :field, title: "Team"}]),
+          Card.image("https://example.test/a.png", title: "Logo"),
+          Card.divider(),
+          Card.link("Docs", "https://example.test/docs")
+        ]
+      })
+
+    assert [text, titled, body_only, facts, image, divider, link] =
+             CardRenderer.render(card)["body"]
+
+    assert text == %{"type" => "TextBlock", "text" => "Hello", "wrap" => true}
+    assert titled["text"] == "Overview" and titled["weight"] == "Bolder"
+    assert body_only["text"] == "Body only" and body_only["weight"] == "Default"
+
+    assert facts == %{
+             "type" => "FactSet",
+             "facts" => [
+               %{"title" => "Owner", "value" => "Ada"},
+               %{"title" => "Team", "value" => ""}
+             ]
+           }
+
+    assert image == %{
+             "type" => "Image",
+             "url" => "https://example.test/a.png",
+             "altText" => "Logo"
+           }
+
+    assert divider["separator"] == true
+    assert link["text"] == "[Docs](https://example.test/docs)"
+  end
+
+  test "renders compact and expanded choice sets with option labels" do
+    options = [Card.select_option("Low", "low"), Card.select_option("High", "high")]
+
+    card =
+      Card.new(%{
+        components: [
+          Card.select("priority", options, label: "Priority", value: "low"),
+          Card.radio_select("size", options, title: "Size")
+        ]
+      })
+
+    assert [select, radio] = CardRenderer.render(card)["body"]
+
+    assert select == %{
+             "type" => "Input.ChoiceSet",
+             "id" => "priority",
+             "label" => "Priority",
+             "style" => "compact",
+             "value" => "low",
+             "choices" => [
+               %{"title" => "Low", "value" => "low"},
+               %{"title" => "High", "value" => "high"}
+             ]
+           }
+
+    assert radio["style"] == "expanded"
+    assert radio["label"] == "Size"
+    refute Map.has_key?(radio, "value")
+  end
+
+  test "uses text for grouped dynamic choices" do
+    grouped =
+      Card.external_select("owner",
+        label: "Owner",
+        option_groups: [Card.select_option_group("Core", [Card.select_option("Ada", "ada")])]
+      )
+
+    assert [%{"type" => "TextBlock", "text" => text}] =
+             CardRenderer.render(Card.new(%{components: [grouped]}))["body"]
+
+    assert text =~ "Teams does not support grouped dynamic choices."
+  end
+
+  test "groups bar chart series and splits line chart points by series" do
+    card =
+      Card.new(%{
+        components: [
+          Card.bar_chart(["Jan", "Feb"], [%{name: "API", values: [1, 2]}], title: "Grouped"),
+          Card.bar_chart(
+            [
+              %{label: "Jan", value: 3, series: "Web"},
+              %{label: "Jan", value: 4}
+            ],
+            title: "Mixed"
+          ),
+          Card.line_chart([%{label: "Jan", value: 5}], title: "Trend")
+        ]
+      })
+
+    assert [grouped, mixed, line] = CardRenderer.render(card)["body"]
+
+    assert grouped["type"] == "Chart.VerticalBar.Grouped"
+
+    assert grouped["data"] == [
+             %{
+               "legend" => "API",
+               "values" => [%{"x" => "Jan", "y" => 1}, %{"x" => "Feb", "y" => 2}]
+             }
+           ]
+
+    assert mixed["type"] == "Chart.VerticalBar.Grouped"
+
+    assert Enum.sort_by(mixed["data"], & &1["legend"]) == [
+             %{"legend" => "Value", "values" => [%{"x" => "Jan", "y" => 4}]},
+             %{"legend" => "Web", "values" => [%{"x" => "Jan", "y" => 3}]}
+           ]
+
+    assert line["data"] == [%{"legend" => "Trend", "values" => [%{"x" => "Jan", "y" => 5}]}]
   end
 end

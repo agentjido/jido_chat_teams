@@ -59,6 +59,84 @@ defmodule Jido.Chat.Teams.ModalRendererTest do
     assert data == %{"action_id" => "report:create", "callback_id" => "report:create"}
   end
 
+  test "renders text inputs, choice sets and help text from a plain modal map" do
+    options = [Modal.select_option("Low", "low"), Modal.select_option("High", "high")]
+
+    rendered =
+      ModalRenderer.render(%{
+        id: "ticket",
+        title: "Ticket",
+        elements: [
+          Modal.text_input("summary", "Summary",
+            multiline: true,
+            max_length: 200,
+            help_text: "One line",
+            required: true
+          ),
+          Modal.select("priority", "Priority", options, value: "low"),
+          Modal.radio_select("size", "Size", options)
+        ]
+      })
+
+    assert [_title, text, help, select, radio] = rendered["body"]
+
+    assert text == %{
+             "type" => "Input.Text",
+             "id" => "summary",
+             "label" => "Summary",
+             "isRequired" => true,
+             "errorMessage" => "Summary is required.",
+             "isMultiline" => true,
+             "maxLength" => 200
+           }
+
+    assert help == %{
+             "type" => "TextBlock",
+             "text" => "One line",
+             "wrap" => true,
+             "isSubtle" => true
+           }
+
+    assert select["style"] == "compact"
+    assert select["value"] == "low"
+
+    assert select["choices"] == [
+             %{"title" => "Low", "value" => "low"},
+             %{"title" => "High", "value" => "high"}
+           ]
+
+    assert radio["style"] == "expanded"
+
+    assert [%{"data" => %{"action_id" => "ticket", "callback_id" => "ticket"}}] =
+             rendered["actions"]
+  end
+
+  test "parses numeric string values as numbers" do
+    values =
+      for value <- ["3", "1.5"] do
+        modal = Modal.new(%{title: "N", elements: [Modal.number_input("n", "N", value: value)]})
+        [_title, input] = ModalRenderer.render(modal)["body"]
+        input["value"]
+      end
+
+    assert values == [3, 1.5]
+  end
+
+  test "uses text when a typeahead has more choices than Teams allows" do
+    options = for index <- 1..16, do: Modal.select_option("Option #{index}", "v#{index}")
+
+    modal =
+      Modal.new(%{
+        title: "Big",
+        elements: [Modal.external_select("big", "Big", options: options)]
+      })
+
+    assert [_title, %{"type" => "TextBlock", "text" => text}] =
+             ModalRenderer.render(modal)["body"]
+
+    assert text =~ "Teams supports at most 15 choices in a typeahead control."
+  end
+
   test "returns deterministic text fallbacks for unsupported option groups and number steps" do
     with_group =
       Modal.external_select("owner", "Owner",
